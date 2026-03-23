@@ -1,31 +1,27 @@
 import pandas as pd
 import re
 
-# Завантажимо дані з CSV файлу
+# 1. Завантаження
 df = pd.read_csv("data/vacancies_work_ua.csv")
-print(f"Початкова кількість рядків: {len(df)}")
 
-# Видалення дублікатів
+# 2. Дублікати
 df = df.drop_duplicates(subset=["Посилання"])
-print(f"Після видалення дублікатів: {len(df)}")
 
 
+# --- БЛОК ОЧИЩЕННЯ ЗАРПЛАТИ
 def clean_salary(salary_text):
     if pd.isna(salary_text) or "з/п не вказана" in salary_text.lower():
         return None, None, None
-
     salary_text = (
-        salary_text.replace("xa0", " ")
+        str(salary_text)
+        .replace("\xa0", "")
         .replace(" ", "")
         .replace("грн", "")
         .replace("$", "")
     )
-
     numbers = re.findall(r"\d+", salary_text)
-
     if len(numbers) == 2:
-        s_min = float(numbers[0])
-        s_max = float(numbers[1])
+        s_min, s_max = float(numbers[0]), float(numbers[1])
         return s_min, s_max, (s_min + s_max) / 2
     elif len(numbers) == 1:
         s_val = float(numbers[0])
@@ -33,18 +29,37 @@ def clean_salary(salary_text):
     return None, None, None
 
 
-# Застосуємо функцію до стовпця "Зарплата"
 df[["Salary_min", "Salary_max", "Salary_avg"]] = df["Зарплата"].apply(
     lambda x: pd.Series(clean_salary(x))
 )
 
-# Очищення міста від зайвих символів
-df["Місто"] = df["Місто"].str.replace(",", "").str.strip()
+# --- НОВИЙ БЛОК ОЧИЩЕННЯ МІСТА ---
 
-# Збережемо очищені дані у новий CSV файл
+# Видаляємо рядки, де місто "Не вказано" або порожнє
+df = df[df["Місто"].notna()]
+df = df[df["Місто"] != "Не вказано"]
+
+
+def refine_city(city_text):
+    # 1. Беремо лише частину до " шукаємо в" або до коми/пробілу
+    # Це прибере "Яремче шукаємо в Івано-Франківську" -> "Яремче"
+    city = re.split(r" шукаємо| в |,| ", str(city_text))[0]
+
+    # 2. Базова чистка символів
+    city = city.strip().capitalize()
+
+    # 3. Валідація: якщо назва занадто довга або містить цифри - це скоріш за все сміття
+    if len(city) < 2 or any(char.isdigit() for char in city):
+        return None
+    return city
+
+
+df["Місто"] = df["Місто"].apply(refine_city)
+
+# Видаляємо рядки, які після чистки стали порожніми (сміття)
+df = df.dropna(subset=["Місто"])
+
+# 3. Збереження
 df.to_csv("data/vacancies_work_ua_cleaned.csv", index=False, encoding="utf-8-sig")
 
-print("\n--- Статистика очищення даних---")
-print(f"Кількість рядків після очищення: {len(df)}")
-print(f"Вакансій із вказаною зп: {df['Salary_avg'].notna().sum()}")
-print(f"Середня зарплата: {df['Salary_avg'].mean():.2f} грн")
+print(f"Очищення завершено. Залишилось рядків: {len(df)}")
